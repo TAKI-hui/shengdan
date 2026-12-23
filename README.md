@@ -36,6 +36,7 @@
 - ✨ **点击转场**：雪橇化作粒子飞散 → 柔和闪白 → 圣诞树重新汇聚
 - 🎄 **粒子圣诞树**：螺旋灯带 + 核心光点 + 地面串灯 + 飘雪 + 脉冲星星
 - ⭐ **可点击的星星**：命中检测 + 鼠标手型 + 星星放大脉冲
+- 🎵 **圣诞音乐**：纯代码合成《We Wish You a Merry Christmas》（音乐盒音色 + 雪橇铃铛），无限循环，M 键开关
 - 💬 **祝福语**：27 句中英文祝福随机布局（预置槽位、防重复），缓慢上飘淡出
 - 🎮 **交互**：旋转、缩放、暂停、截图、换种子、显示 FPS
 - 🤖 **自动演示**：`--demo` 自动走完整个流程，配合 `--shots` 批量截图 / 录屏
@@ -63,6 +64,7 @@ python particle_christmas_tree.py
 | 空格 | 暂停 / 继续 |
 | S | 保存截图 `christmas_tree.png` |
 | F | 显示 / 隐藏 FPS |
+| M | 开关背景音乐 |
 | R | 换一个随机种子重新生成树 |
 | ← → | 手动旋转 |
 | B | 直接触发一次祝福（调试） |
@@ -77,6 +79,7 @@ python particle_christmas_tree.py --demo             # 自动演示（自动点�
 python particle_christmas_tree.py --width 1920 --height 1080
 python particle_christmas_tree.py --seed 123 --density 1.4
 python particle_christmas_tree.py --no-rotate
+python particle_christmas_tree.py --no-music    # 关闭音乐
 ```
 
 ### 无窗口渲染 / 批量截图

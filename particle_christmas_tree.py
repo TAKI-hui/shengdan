@@ -703,6 +703,121 @@ def _load_any_font(names, size):
 #  粒子圣诞老人雪橇（开场） + 转场 + 树顶星星祝福
 # ============================================================================
 
+# ============================================================================
+#  圣诞音乐（纯代码合成，循环播放 "We Wish You a Merry Christmas"）
+# ============================================================================
+
+_MUSIC_RATE = 22050
+_MUSIC_BEAT = 0.5
+
+_XMAS_NOTES = {
+    "C3": 48, "G3": 55, "C4": 60, "D4": 62, "E4": 64, "F4": 65,
+    "G4": 67, "A4": 69, "B4": 71, "C5": 72, "D5": 74, "E5": 76,
+}
+
+_XMAS_MELODY = [
+    ("G4", 1), ("C5", 1), ("C5", 1), ("D5", 1), ("C5", 1), ("B4", 1), ("A4", 2),
+    ("G4", 1), ("G4", 1), ("A4", 1), ("G4", 1), ("C5", 1), ("B4", 2),
+    ("G4", 1), ("G4", 1), ("A4", 1), ("G4", 1), ("C5", 1), ("D5", 1), ("E5", 1), ("C5", 1),
+    ("G4", 1), ("C5", 1), ("C5", 1), ("D5", 1), ("C5", 1), ("B4", 1), ("A4", 2),
+    ("G4", 1), ("G4", 1), ("A4", 1), ("G4", 1), ("C5", 1), ("B4", 2),
+    ("G4", 1), ("G4", 1), ("C5", 1), ("D5", 1), ("C5", 1), ("B4", 1), ("A4", 1), ("G4", 1),
+]
+
+
+def _music_freq(midi):
+    return 440.0 * (2.0 ** ((midi - 69) / 12.0))
+
+
+def _mix_note(buf, start, freq, dur, amp, rate):
+    n = int(dur * rate)
+    attack = max(1, int(0.006 * rate))
+    two_pi = math.tau
+    for i in range(n):
+        idx = start + i
+        if idx >= len(buf):
+            break
+        t = i / rate
+        env = math.exp(-t * 2.6)
+        if i < attack:
+            env *= i / attack
+        v = math.sin(two_pi * freq * t)
+        v += 0.32 * math.sin(two_pi * freq * 2.0 * t + 0.4) * math.exp(-t * 3.0)
+        v += 0.12 * math.sin(two_pi * freq * 3.0 * t + 0.9) * math.exp(-t * 5.0)
+        buf[idx] += v * env * amp
+
+
+def _mix_bell(buf, start, amp, rate, rnd):
+    n = int(0.16 * rate)
+    two_pi = math.tau
+    f1 = 2600.0
+    f2 = 3400.0
+    f3 = 4500.0
+    for i in range(n):
+        idx = start + i
+        if idx >= len(buf):
+            break
+        t = i / rate
+        env = math.exp(-t * 26.0)
+        v = (0.5 * math.sin(two_pi * f1 * t)
+             + 0.32 * math.sin(two_pi * f2 * t + 1.0)
+             + 0.2 * math.sin(two_pi * f3 * t + 2.0))
+        v *= 1.0 + 0.25 * math.sin(two_pi * 7.0 * t)
+        buf[idx] += v * env * amp
+
+
+def _add_bass(buf, start, freq, dur, amp, rate):
+    n = int(dur * rate)
+    two_pi = math.tau
+    for i in range(n):
+        idx = start + i
+        if idx >= len(buf):
+            break
+        t = i / rate
+        env = math.exp(-t * 1.4)
+        a = min(1.0, t / 0.02)
+        v = math.sin(two_pi * freq * t) + 0.25 * math.sin(two_pi * freq * 2.0 * t)
+        buf[idx] += v * env * a * amp
+
+
+def _build_music_bytes():
+    rate = _MUSIC_RATE
+    beat = _MUSIC_BEAT
+    total_beats = 0.0
+    for _, b in _XMAS_MELODY:
+        total_beats += b
+    n = int(total_beats * beat * rate) + int(0.6 * rate)
+    buf = [0.0] * n
+
+    pos = 0.0
+    for name, b in _XMAS_MELODY:
+        dur = b * beat
+        _mix_note(buf, int(pos * rate), _music_freq(_XMAS_NOTES[name]), dur, 0.28, rate)
+        pos += dur
+
+    for i in range(int(total_beats)):
+        _mix_bell(buf, int(i * beat * rate), 0.09 if i % 2 == 0 else 0.14, rate, None)
+
+    total = total_beats * beat
+    bar = beat * 4
+    k = 0
+    while k * bar < total:
+        start = int(k * bar * rate)
+        _add_bass(buf, start, _music_freq(48 if k % 2 == 0 else 43), bar, 0.10, rate)
+        k += 1
+
+    from array import array
+    out = array("h")
+    for v in buf:
+        x = int(v * 30000.0)
+        if x > 32767:
+            x = 32767
+        elif x < -32768:
+            x = -32768
+        out.append(x)
+    return out.tobytes()
+
+
 WISHES = [
     "Merry Christmas!", "圣诞快乐", "平安喜乐", "万事顺意", "心想事成",
     "岁岁平安", "喜乐长安", "好运连连", "阖家幸福", "所愿皆所得",
@@ -1312,6 +1427,7 @@ def main(argv=None):
     ap.add_argument("--save", default="", help="退出前把画面保存成 PNG")
     ap.add_argument("--headless", action="store_true", help="无窗口渲染（用于截图）")
     ap.add_argument("--no-rotate", action="store_true")
+    ap.add_argument("--no-music", action="store_true", help="关闭背景音乐")
     ap.add_argument("--at", type=float, default=-1.0, help="直接从第 N 秒开始（用于预览开场动画）")
     ap.add_argument("--skip-intro", action="store_true", help="跳过开场，直接进入圣诞树")
     ap.add_argument("--demo", action="store_true", help="自动演示：自动点击进入圣诞树并点击星星")
@@ -1321,6 +1437,7 @@ def main(argv=None):
 
     if args.headless:
         os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+        os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
     pygame.init()
     pygame.display.set_caption("Particle Christmas Tree")
@@ -1328,6 +1445,23 @@ def main(argv=None):
 
     global _MASTER
     _MASTER = _build_master()
+
+    music_sound = None
+    music_on = False
+    if not args.no_music:
+        try:
+            if pygame.mixer.get_init():
+                pygame.mixer.quit()
+            pygame.mixer.init(frequency=_MUSIC_RATE, size=-16, channels=1, buffer=1024)
+            data = _build_music_bytes()
+            music_sound = pygame.mixer.Sound(buffer=data)
+            music_sound.set_volume(0.55)
+            music_sound.play(loops=-1)
+            music_on = True
+            print("music: We Wish You a Merry Christmas (loop)")
+        except Exception as exc:
+            music_sound = None
+            print("music disabled:", exc)
 
     w, h = args.width, args.height
     blessings = BlessingSystem(w, h, seed=args.seed ^ 0x91)
@@ -1395,6 +1529,14 @@ def main(argv=None):
                     fname = "christmas_tree.png" if state == "tree" else "intro.png"
                     pygame.image.save(screen, fname)
                     print("saved:", fname)
+                elif e.key == pygame.K_M:
+                    if music_sound is not None:
+                        if music_on:
+                            pygame.mixer.pause()
+                            music_on = False
+                        else:
+                            pygame.mixer.unpause()
+                            music_on = True
                 elif e.key == pygame.K_f:
                     show_fps = not show_fps
                 elif e.key == pygame.K_r and state == "tree" and tree is not None:
@@ -1542,6 +1684,12 @@ def main(argv=None):
         if args.frames and frame >= args.frames:
             running = False
 
+    if music_sound is not None:
+        try:
+            pygame.mixer.stop()
+            pygame.mixer.quit()
+        except Exception:
+            pass
     if args.save:
         pygame.image.save(screen, args.save)
         print("saved:", args.save)
