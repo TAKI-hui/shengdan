@@ -1,0 +1,534 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#05070b">
+<title>Merry Christmas</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#05070b;overflow:hidden;touch-action:none;-webkit-tap-highlight-color:transparent}
+  canvas{display:block;width:100%;height:100%}
+  #err{position:fixed;left:0;top:0;right:0;padding:10px;font:14px/1.4 monospace;color:#ff9a9a;background:rgba(40,0,0,.85);display:none;white-space:pre-wrap;z-index:9}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="err"></div>
+<script>
+(function(){
+"use strict";
+
+var cv = document.getElementById('c');
+var ctx = cv.getContext('2d', { alpha: false });
+var TAU = Math.PI * 2;
+
+var PAL = [[255,240,208],[255,202,128],[255,168,78],[255,138,48],[176,214,255],[198,126,62],[112,62,28]];
+
+var W = 0, H = 0, DPR = 1, S = 1, Q = 1;
+var CX = 0, CY = 0, TREE_H = 400, DIST = 2100, FOCAL = 2100;
+var ELEV = 0.30, ROTV = 0.22;
+
+var parts = [], flakes = [], glow = [], starImg = null, starGlow = null;
+var textLayer = null, bgLayer = null;
+var rot = 0, tNow = 0, lastT = 0, starGlowScale = 200, portrait = false;
+
+function rr(a, b){ return a + Math.random() * (b - a); }
+function clamp(v, a, b){ return v < a ? a : (v > b ? b : v); }
+function gauss(m, sd){
+  var u = 0, v = 0;
+  while (u === 0) u = Math.random();
+  while (v === 0) v = Math.random();
+  return m + sd * Math.sqrt(-2 * Math.log(u)) * Math.cos(TAU * v);
+}
+
+function glowSprite(rgb){
+  var size = 96;
+  var c = document.createElement('canvas');
+  c.width = c.height = size;
+  var g = c.getContext('2d');
+  var grd = g.createRadialGradient(size/2, size/2, 0, size/2, size/2, size/2);
+  for (var i = 0; i <= 16; i++){
+    var u = i / 16, t = 1 - u;
+    var a = 0.55 * Math.pow(t, 9) + 0.45 * Math.pow(t, 3.4);
+    grd.addColorStop(u, 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + a.toFixed(4) + ')');
+  }
+  g.fillStyle = grd;
+  g.fillRect(0, 0, size, size);
+  return c;
+}
+
+function makeStar(r){
+  var size = Math.ceil(r * 4.0);
+  var c = document.createElement('canvas');
+  c.width = c.height = size;
+  var g = c.getContext('2d');
+  g.translate(size/2, size/2);
+
+  var i, ang;
+  for (var pass = 0; pass < 2; pass++){
+    var w = pass === 0 ? r * 0.08 : r * 0.16;
+    var len = pass === 0 ? r * 1.75 : r * 1.15;
+    var al = pass === 0 ? 0.30 : 0.13;
+    g.fillStyle = 'rgba(255,240,200,' + al + ')';
+    for (i = 0; i < 4; i++){
+      g.save();
+      g.rotate(i * Math.PI / 2);
+      g.beginPath();
+      g.moveTo(-w, 0); g.lineTo(w, 0); g.lineTo(0, -len);
+      g.closePath(); g.fill();
+      g.restore();
+    }
+  }
+
+  g.beginPath();
+  for (i = 0; i < 10; i++){
+    ang = -Math.PI / 2 + i * Math.PI / 5;
+    var rad = (i % 2 === 0) ? r * 0.95 : r * 0.40;
+    var px = Math.cos(ang) * rad, py = Math.sin(ang) * rad;
+    if (i === 0) g.moveTo(px, py); else g.lineTo(px, py);
+  }
+  g.closePath();
+  g.fillStyle = '#ffe6a0';
+  g.fill();
+  g.lineWidth = Math.max(1, r * 0.05);
+  g.strokeStyle = '#fffdf0';
+  g.stroke();
+  return c;
+}
+
+function makeFlake(r){
+  var size = Math.ceil(r * 2.8);
+  var c = document.createElement('canvas');
+  c.width = c.height = size;
+  var g = c.getContext('2d');
+  var cx = size/2, cy = size/2;
+  var arm = r * rr(0.86, 1.0);
+  var style = Math.random();
+  var wide = Math.max(1, Math.round(r / 5));
+  var i;
+
+  g.strokeStyle = 'rgba(240,248,255,0.95)';
+  g.lineWidth = 1;
+  g.beginPath();
+  for (var h = 0; h < 6; h++){
+    var ah = h * Math.PI / 3;
+    var hx = cx + Math.cos(ah) * r * 0.20, hy = cy + Math.sin(ah) * r * 0.20;
+    if (h === 0) g.moveTo(hx, hy); else g.lineTo(hx, hy);
+  }
+  g.closePath();
+  g.stroke();
+
+  g.strokeStyle = 'rgba(242,249,255,0.98)';
+  g.lineWidth = wide;
+  g.beginPath();
+  for (i = 0; i < 6; i++){
+    var aa = i * Math.PI / 3;
+    g.moveTo(cx, cy);
+    g.lineTo(cx + Math.cos(aa) * arm, cy + Math.sin(aa) * arm);
+  }
+  g.stroke();
+
+  g.lineWidth = 1;
+  for (i = 0; i < 6; i++){
+    var ab = i * Math.PI / 3;
+    var pairs = style < 0.5 ? [[0.48, 0.34], [0.72, 0.26]] : [[0.55, 0.30]];
+    for (var j = 0; j < pairs.length; j++){
+      var f = pairs[j][0], bl = pairs[j][1];
+      var bx = cx + Math.cos(ab) * arm * f, by = cy + Math.sin(ab) * arm * f;
+      g.beginPath();
+      for (var s2 = -1; s2 <= 1; s2 += 2){
+        var da = ab + s2 * 0.72;
+        g.moveTo(bx, by);
+        g.lineTo(bx + Math.cos(da) * arm * bl, by + Math.sin(da) * arm * bl);
+      }
+      g.stroke();
+    }
+  }
+  if (style > 0.82){
+    g.fillStyle = 'rgba(255,255,255,0.95)';
+    g.beginPath(); g.arc(cx, cy, Math.max(1, wide), 0, TAU); g.fill();
+  }
+  return c;
+}
+
+function buildBg(){
+  var bw = Math.max(48, Math.round(W / 6)), bh = Math.max(48, Math.round(H / 6));
+  var c = document.createElement('canvas');
+  c.width = bw; c.height = bh;
+  var g = c.getContext('2d');
+
+  var lg = g.createLinearGradient(0, 0, 0, bh);
+  lg.addColorStop(0, '#05070c');
+  lg.addColorStop(0.55, '#070b12');
+  lg.addColorStop(1, '#0b1119');
+  g.fillStyle = lg; g.fillRect(0, 0, bw, bh);
+
+  var fx = CX / W * bw, fy = (CY / H - 0.24) * bh;
+  var rg = g.createRadialGradient(fx, fy, 0, fx, fy, Math.max(bw, bh) * 0.85);
+  rg.addColorStop(0, 'rgba(20,58,84,0.85)');
+  rg.addColorStop(0.45, 'rgba(12,34,52,0.45)');
+  rg.addColorStop(1, 'rgba(0,0,0,0)');
+  g.globalCompositeOperation = 'lighter';
+  g.fillStyle = rg; g.fillRect(0, 0, bw, bh);
+
+  var wx = CX / W * bw, wy = CY / H * bh;
+  var wg = g.createRadialGradient(wx, wy, 0, wx, wy, Math.max(bw, bh) * 0.35);
+  wg.addColorStop(0, 'rgba(90,50,16,0.55)');
+  wg.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = wg; g.fillRect(0, 0, bw, bh);
+  g.globalCompositeOperation = 'source-over';
+
+  var vg = g.createRadialGradient(bw/2, bh/2, Math.min(bw, bh) * 0.25, bw/2, bh/2, Math.max(bw, bh) * 0.72);
+  vg.addColorStop(0, 'rgba(0,0,0,0)');
+  vg.addColorStop(1, 'rgba(0,0,0,0.55)');
+  g.fillStyle = vg; g.fillRect(0, 0, bw, bh);
+
+  bgLayer = c;
+}
+
+function buildText(){
+  var size = clamp(Math.min(W * 0.075, H * 0.05), 18, 52);
+  var size2 = size * 0.58;
+  var pad = Math.round(size * 1.4);
+  var font = 'italic ' + size.toFixed(1) + 'px "Segoe Script","Brush Script MT","Lucida Handwriting","Apple Chancery",cursive';
+  var font2 = size2.toFixed(1) + 'px "STKaiti","KaiTi","Kaiti SC","Songti SC","SimSun","Microsoft YaHei",serif';
+
+  var probe = document.createElement('canvas').getContext('2d');
+  var l1 = 'Merry Christmas', l2 = '祝耿静静天天开心';
+  probe.font = font;  var w1 = probe.measureText(l1).width;
+  probe.font = font2; var w2 = probe.measureText(l2).width;
+
+  var blockW = Math.max(w1, w2);
+  var h1 = size * 1.75, h2 = size2 * 1.75;
+  var gap = size * 0.25;
+
+  var c = document.createElement('canvas');
+  c.width = Math.ceil((blockW + pad * 2) * DPR);
+  c.height = Math.ceil((h1 + gap + h2 + pad * 2) * DPR);
+  var g = c.getContext('2d');
+  g.scale(DPR, DPR);
+  g.textBaseline = 'middle';
+
+  function paint(txt, fnt, fs, cx, cy){
+    g.font = fnt;
+    g.shadowColor = 'rgba(255,190,115,0.95)';
+    g.shadowBlur = fs * 0.75;
+    g.fillStyle = 'rgba(255,226,188,0.72)';
+    g.fillText(txt, cx, cy);
+    g.fillText(txt, cx, cy);
+
+    g.shadowBlur = fs * 0.28;
+    g.fillStyle = 'rgba(255,250,238,0.9)';
+    g.fillText(txt, cx, cy);
+
+    g.shadowBlur = 0;
+    g.fillStyle = '#fffdf6';
+    g.fillText(txt, cx, cy);
+  }
+
+  paint(l1, font, size, pad + (blockW - w1) / 2, pad + h1 * 0.55);
+  paint(l2, font2, size2, pad + (blockW - w2) / 2, pad + h1 + gap + h2 * 0.55);
+
+  var tw2 = c.width / DPR, th2 = c.height / DPR;
+  var tx = portrait ? (W - tw2) / 2 : W * 0.085;
+  var ty2 = portrait ? H * 0.17 : H * 0.375;
+  textLayer = { img: c, x: tx, y: ty2, w: tw2, h: th2 };
+}
+
+function build(){
+  portrait = H > W * 1.15;
+  S = portrait ? Math.min(W / 560, H / 900) : H / 720;
+  CX = portrait ? W * 0.50 : W * 0.585;
+  CY = portrait ? H * 0.80 : H * 0.845;
+  DIST = 2100 * S;
+  FOCAL = 2100 * S;
+  Q = clamp(Math.sqrt((W * H) / (1280 * 720)), 0.45, 1.05);
+
+  var tree_h = 400 * S, disc_r = 242 * S, top_r = 20 * S, bot_r = disc_r * 0.5, turns = 6.8;
+  TREE_H = tree_h;
+
+  parts = [];
+  flakes = [];
+
+  glow = [];
+  for (var gi = 0; gi < PAL.length; gi++) glow.push(glowSprite(PAL[gi]));
+
+  var GRP = { m: "h", t0: 0.25, dur: 2.9, ext: tree_h };
+
+  function add(x, y, z, c, rad, base, ph, sp){
+    var d;
+    if (GRP.m === "r") d = Math.sqrt(x * x + z * z) / GRP.ext;
+    else if (GRP.m === "x") d = Math.random();
+    else d = y / GRP.ext;
+    d = d < 0 ? 0 : (d > 1 ? 1 : d);
+    var birth = GRP.t0 + GRP.dur * d + (Math.random() - 0.5) * 0.2;
+    parts.push({
+      x: x, y: y, z: z, c: c, rad: rad, base: base, birth: birth < 0 ? 0 : birth,
+      ph: ph === undefined ? Math.random() * TAU : ph,
+      sp: sp === undefined ? rr(1.6, 4.6) : sp
+    });
+  }
+
+  var i, n, u, ang, hr, tube;
+
+  GRP = { m: "h", t0: 0.25, dur: 2.90, ext: tree_h };
+  n = Math.round(2600 * Q);
+  for (i = 0; i < n; i++){
+    u = (i + Math.random()) / n;
+    ang = u * turns * TAU;
+    hr = top_r + (bot_r - top_r) * Math.pow(u, 1.15);
+    tube = (2.6 + 8.0 * u) * S;
+    var x0 = Math.cos(ang) * hr + gauss(0, tube);
+    var z0 = Math.sin(ang) * hr + gauss(0, tube);
+    var y0 = tree_h * (1 - u) + gauss(0, tube * 0.55);
+    add(x0, y0, z0, Math.random() < 0.6 ? 0 : 1, rr(4.6, 8.0) * S * (0.85 + 0.30 * u), 0.09 + 0.20 * Math.random());
+  }
+
+  GRP = { m: "h", t0: 0.30, dur: 2.85, ext: tree_h };
+  n = Math.round(420 * Q);
+  for (i = 0; i < n; i++){
+    u = (i + Math.random()) / n;
+    ang = u * turns * TAU;
+    hr = top_r + (bot_r - top_r) * Math.pow(u, 1.15);
+    tube = (6.0 + 16.0 * u) * S;
+    add(Math.cos(ang) * hr + gauss(0, tube), tree_h * (1 - u) + gauss(0, tube * 0.6),
+        Math.sin(ang) * hr + gauss(0, tube), 1, rr(6.0, 12.0) * S, 0.016 + 0.026 * Math.random());
+  }
+
+  GRP = { m: "h", t0: 0.32, dur: 2.82, ext: tree_h };
+  n = Math.round(650 * Q);
+  for (i = 0; i < n; i++){
+    u = (i + Math.random()) / n;
+    ang = u * turns * TAU;
+    hr = top_r + (bot_r - top_r) * Math.pow(u, 1.15);
+    tube = (2.0 + 4.0 * u) * S;
+    add(Math.cos(ang) * hr + gauss(0, tube * 0.35), tree_h * (1 - u) + gauss(0, tube * 0.3),
+        Math.sin(ang) * hr + gauss(0, tube * 0.35), 0, rr(5.0, 8.0) * S, 0.045 + 0.045 * Math.random());
+  }
+
+  GRP = { m: "h", t0: 0.36, dur: 2.78, ext: tree_h };
+  n = Math.round(1000 * Q);
+  for (i = 0; i < n; i++){
+    u = Math.pow(Math.random(), 0.9);
+    ang = u * turns * TAU + gauss(0, 2.4);
+    hr = top_r + (bot_r - top_r) * Math.pow(u, 1.15);
+    var spread = (1.5 + 24.0 * u) * S;
+    var rrad = Math.max(0, hr + gauss(0, spread));
+    add(Math.cos(ang) * rrad, tree_h * (1 - u) + gauss(0, spread * 0.55),
+        Math.sin(ang) * rrad, 1, rr(1.2, 3.0) * S, 0.03 + 0.075 * Math.random());
+  }
+
+  GRP = { m: "r", t0: 0.05, dur: 1.05, ext: disc_r };
+  for (var a = 0; a < 3; a++){
+    var off = a * TAU / 3 + rr(-0.25, 0.25);
+    var m = Math.round(1500 * Q);
+    for (i = 0; i < m; i++){
+      u = (i + Math.random()) / m;
+      var rr0 = disc_r * (0.10 + 0.90 * Math.pow(u, 1.05)) * rr(0.94, 1.06);
+      var an = off + u * 3.2 * Math.PI + gauss(0, 0.11);
+      var prof = 0.85 + 0.95 * Math.exp(-Math.pow((u - 0.42) / 0.26, 2));
+      add(Math.cos(an) * rr0, gauss(0, 1.6 * S), Math.sin(an) * rr0,
+          Math.random() < 0.72 ? 1 : 2, rr(1.5, 3.6) * S, (0.14 + 0.24 * Math.random()) * prof);
+    }
+  }
+
+  GRP = { m: "r", t0: 0.20, dur: 0.90, ext: disc_r };
+  n = Math.round(220 * Q);
+  for (i = 0; i < n; i++){
+    ang = Math.random() * TAU;
+    var rd = disc_r * (0.15 + 0.85 * Math.sqrt(Math.random()));
+    add(Math.cos(ang) * rd, gauss(0, 1.5 * S), Math.sin(ang) * rd,
+        Math.random() < 0.38 ? 0 : 1, rr(2.0, 4.4) * S, 0.28 + 0.42 * Math.random());
+  }
+
+  GRP = { m: "x", t0: 1.15, dur: 1.90, ext: 1 };
+  n = Math.round(45 * Q);
+  for (i = 0; i < n; i++){
+    ang = Math.random() * TAU;
+    var rb = disc_r * (0.3 + 1.5 * Math.sqrt(Math.random()));
+    add(Math.cos(ang) * rb, rr(-8 * S, tree_h * 1.15), Math.sin(ang) * rb,
+        Math.random() < 0.55 ? 0 : 4, rr(2.4, 5.4) * S, 0.35 + 0.45 * Math.random(), undefined, rr(1.2, 3.2));
+  }
+
+  GRP = { m: "h", t0: 0.06, dur: 0.86, ext: 116 * S };
+  var trunk_h = 116 * S;
+  n = Math.round(950 * Q);
+  for (i = 0; i < n; i++){
+    u = Math.pow(Math.random(), 0.9);
+    ang = Math.random() * TAU;
+    var tr = (16.0 - 6.5 * u) * S;
+    var trr = tr * (0.40 + 0.60 * Math.sqrt(Math.random()));
+    var bas = (0.40 + 0.40 * Math.random()) * (0.70 + 0.50 * Math.max(0, Math.cos(ang)));
+    bas *= Math.min(1, (1 - u) / 0.16);
+    add(Math.cos(ang) * trr, u * trunk_h, Math.sin(ang) * trr,
+        Math.random() < 0.7 ? 5 : 6, rr(1.6, 3.4) * S, bas);
+  }
+
+  var nf = Math.round(30 * clamp(Q, 0.6, 1));
+  for (i = 0; i < nf; i++){
+    var fs = rr(5, 13) * S;
+    var fl = makeFlake(fs);
+    flakes.push({
+      img: fl,
+      x: (i + Math.random()) * (W / nf) + rr(-26, 26),
+      y: rr(-H * 0.25, H),
+      vy: (12 + fs * 2.4) * S,
+      amp: rr(6, 22) * S,
+      freq: rr(0.3, 0.9),
+      ph: rr(0, TAU),
+      rot: rr(0, 360),
+      spin: rr(-26, 26),
+      alpha: Math.min(0.95, 0.48 + fs / 26),
+      w: fl.width, h: fl.height
+    });
+  }
+
+  var sr = 21 * S;
+  starImg = makeStar(sr);
+  starGlow = glowSprite([255, 214, 130]);
+  starGlowScale = sr * 13;
+
+  buildBg();
+  buildText();
+}
+
+function draw(){
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+  ctx.drawImage(bgLayer, 0, 0, W, H);
+
+  var ca = Math.cos(rot), sa = Math.sin(rot);
+  var ce = Math.cos(ELEV), se = Math.sin(ELEV);
+  var i, p, x1, z1, yv, zv, d, k, sx, sy, tw, lv, rad;
+
+  ctx.globalCompositeOperation = 'lighter';
+  for (i = 0; i < parts.length; i++){
+    p = parts[i];
+    x1 = p.x * ca + p.z * sa;
+    z1 = -p.x * sa + p.z * ca;
+    yv = p.y * ce + z1 * se;
+    zv = -p.y * se + z1 * ce;
+    d = zv + DIST;
+    if (d < 200) continue;
+    k = FOCAL / d;
+    sx = CX + x1 * k;
+    sy = CY - yv * k;
+    if (sx < -90 || sx > W + 90 || sy < -90 || sy > H + 90) continue;
+    var age = tNow - p.birth;
+    if (age < 0) continue;
+    var grow = age * 2.4;
+    if (grow > 1) grow = 1;
+    grow = grow * grow * (3 - 2 * grow);
+    var flash = 1 + 0.9 * Math.exp(-age * 4);
+
+    tw = Math.sin(tNow * p.sp + p.ph);
+    lv = p.base * (0.62 + 0.38 * tw * tw) * (0.72 + 0.34 * Math.min(1.6, k)) * grow * flash;
+    if (lv <= 0.015) continue;
+    rad = p.rad * k * (0.55 + 0.45 * grow);
+    if (rad < 0.6) rad = 0.6;
+    ctx.globalAlpha = lv > 1 ? 1 : lv;
+    ctx.drawImage(glow[p.c], sx - rad, sy - rad, rad * 2, rad * 2);
+  }
+
+  var stAge = tNow - 3.15;
+  if (stAge > 0){
+    var sc = stAge / 0.55;
+    if (sc > 1) sc = 1;
+    sc = 0.15 + 0.85 * (sc * sc * (3 - 2 * sc));
+
+    var syy = TREE_H + 14 * S;
+    var yvS = syy * ce, zvS = -syy * se;
+    var kS = FOCAL / (zvS + DIST);
+    var stx = CX, sty = CY - yvS * kS;
+    var pulse = 1 + 0.10 * Math.sin(tNow * 2.3);
+    var gsz = starGlowScale * pulse * sc;
+    ctx.globalAlpha = 1;
+    ctx.drawImage(starGlow, stx - gsz / 2, sty - gsz / 2, gsz, gsz);
+
+    ctx.globalCompositeOperation = 'source-over';
+    var sw = starImg.width * (0.94 + 0.06 * pulse) * sc;
+    var sh = starImg.height * (0.94 + 0.06 * pulse) * sc;
+    ctx.drawImage(starImg, stx - sw / 2, sty - sh / 2, sw, sh);
+  }
+
+  for (i = 0; i < flakes.length; i++){
+    var f = flakes[i];
+    var fx = f.x + Math.sin(tNow * f.freq + f.ph) * f.amp;
+    ctx.save();
+    ctx.translate(fx, f.y);
+    ctx.rotate(f.rot * Math.PI / 180);
+    ctx.globalAlpha = f.alpha;
+    ctx.drawImage(f.img, -f.w / 2, -f.h / 2);
+    ctx.restore();
+  }
+
+  var ta = tNow - 3.55;
+  if (ta > 0){
+    var fv = ta / 0.95;
+    if (fv > 1) fv = 1;
+    ctx.globalAlpha = fv;
+    ctx.drawImage(textLayer.img, textLayer.x,
+                  textLayer.y + (1 - fv) * 14 * S, textLayer.w, textLayer.h);
+    ctx.globalAlpha = 1;
+  }
+}
+
+function step(now){
+  if (!lastT) lastT = now;
+  var dt = (now - lastT) / 1000;
+  lastT = now;
+  if (dt > 0.05) dt = 0.05;
+  if (dt < 0) dt = 0;
+
+  tNow += dt;
+  rot += ROTV * dt;
+
+  for (var i = 0; i < flakes.length; i++){
+    var f = flakes[i];
+    f.y += f.vy * dt;
+    f.rot += f.spin * dt;
+    if (f.y > H + 30){
+      f.y = -30;
+      f.x = Math.random() * (W + 40) - 20;
+    }
+  }
+  draw();
+  requestAnimationFrame(step);
+}
+
+function resize(){
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = Math.max(1, window.innerWidth);
+  H = Math.max(1, window.innerHeight);
+  cv.width = Math.round(W * DPR);
+  cv.height = Math.round(H * DPR);
+  cv.style.width = W + 'px';
+  cv.style.height = H + 'px';
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  build();
+}
+
+var rt = null;
+window.addEventListener('resize', function(){
+  clearTimeout(rt);
+  rt = setTimeout(resize, 180);
+});
+
+window.onerror = function(msg){
+  var el = document.getElementById('err');
+  el.style.display = 'block';
+  el.textContent = 'JS error: ' + msg;
+};
+
+try {
+  resize();
+  requestAnimationFrame(step);
+} catch (e) {
+  var el = document.getElementById('err');
+  el.style.display = 'block';
+  el.textContent = 'JS error: ' + (e && e.message ? e.message : e);
+}
+})();
+</script>
+</body>
+</html>
