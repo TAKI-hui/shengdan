@@ -132,6 +132,8 @@ python particle_christmas_tree.py --headless --demo \
 
 `web/index.html` 是一个纯前端单文件版本（Canvas 2D，无任何依赖），双击即可在浏览器打开。
 
+网页版与 Python 版流程一致：粒子圣诞老人雪橇开场 → 点击转场 → 圣诞树 + Merry Christmas → 点击树顶星星弹出祝福语；背景音乐由 WebAudio 实时合成（首次点击后开始播放，按 M 静音）。
+
 如果启用了 GitHub Pages（Settings → Pages → Branch 选 main，目录选 /docs），
 同一份页面会被发布到 https://<用户名>.github.io/<仓库名>/（docs/index.html 是它的副本）。
 
